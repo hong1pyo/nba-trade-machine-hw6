@@ -2,6 +2,7 @@ import json
 
 import pytest
 
+import app.llm as llm_module
 from app.llm import LLMClient
 from app.trade import TradeValidationResult
 
@@ -164,3 +165,38 @@ def test_client_exposes_call_failure_validation_and_fallback_counts(monkeypatch)
         "validation_rejections": 1,
         "fallbacks": 2,
     }
+
+
+def test_empty_endpoint_environment_values_use_chatkhu_defaults(monkeypatch):
+    class FakeHTTPResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc_value, traceback):
+            return False
+
+        def read(self):
+            return json.dumps({"choices": [{"message": {"content": json.dumps(VALID_RESPONSE)}}]}).encode()
+
+    captured = {}
+
+    def fake_urlopen(http_request, timeout):
+        captured["url"] = http_request.full_url
+        captured["payload"] = json.loads(http_request.data.decode())
+        captured["timeout"] = timeout
+        return FakeHTTPResponse()
+
+    monkeypatch.setenv("FACTCHAT_API_KEY", "placeholder-key-that-must-not-leak")
+    monkeypatch.setenv("FACTCHAT_BASE_URL", "")
+    monkeypatch.setenv("FACTCHAT_MODEL", "")
+    monkeypatch.setattr(llm_module.request, "urlopen", fake_urlopen)
+
+    result = LLMClient().evaluate(
+        trade_result=valid_trade_result(),
+        stats_change=STATS_CHANGE,
+        trade_player_ids=PLAYER_IDS,
+    )
+
+    assert result.used_fallback is False
+    assert captured["url"] == "https://api.openai.com/v1/chat/completions"
+    assert captured["payload"]["model"] == "gpt-4o-mini"
