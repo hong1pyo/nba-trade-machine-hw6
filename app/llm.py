@@ -11,7 +11,8 @@ from urllib import request
 
 
 DEFAULT_BASE_URL = "https://factchat-cloud.mindlogic.ai/v1/gateway"
-DEFAULT_MODEL = "gpt-4o-mini"
+DEFAULT_MODEL = "gpt-5.6-luna"
+REQUEST_TIMEOUT = 30
 LOGGER = logging.getLogger(__name__)
 
 
@@ -70,11 +71,7 @@ class LLMClient:
                 return self._fallback(trade_result, stats_change, trade_player_ids)
 
             try:
-                response = (
-                    raw_response
-                    if isinstance(raw_response, Mapping)
-                    else json.loads(raw_response)
-                )
+                response = self._parse_json_response(raw_response)
             except (TypeError, ValueError, json.JSONDecodeError):
                 self.metrics["llm_failures"] += 1
                 if attempt == 0:
@@ -126,9 +123,22 @@ class LLMClient:
             },
             method="POST",
         )
-        with request.urlopen(http_request, timeout=30) as response:
+        with request.urlopen(http_request, timeout=REQUEST_TIMEOUT) as response:
             envelope = json.loads(response.read().decode("utf-8"))
         return envelope["choices"][0]["message"]["content"]
+
+    @staticmethod
+    def _parse_json_response(raw_response: Any) -> Any:
+        if isinstance(raw_response, Mapping):
+            return raw_response
+        if isinstance(raw_response, bytes):
+            raw_response = raw_response.decode("utf-8")
+        text = str(raw_response).strip()
+        if text.startswith("```") and text.endswith("```"):
+            text = text[3:-3].strip()
+            if text.lower().startswith("json"):
+                text = text[4:].lstrip()
+        return json.loads(text)
 
     @staticmethod
     def _log_post_failure(error: Exception) -> None:
