@@ -2,6 +2,7 @@ import json
 
 from fastapi.testclient import TestClient
 
+import app.main as main_module
 from app.main import create_app
 
 
@@ -151,3 +152,11 @@ def test_metrics_and_html_homepage_are_available(tmp_path, monkeypatch):
     }
     assert homepage.status_code == 200
     assert "text/html" in homepage.headers["content-type"]
+
+
+def test_app_main_exposes_asgi_app_for_uvicorn():
+    client = TestClient(main_module.app)
+
+    response = client.get("/health")
+
+    assert response.status_code == 200
