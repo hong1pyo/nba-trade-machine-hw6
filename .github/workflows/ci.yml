@@ -86,40 +86,72 @@ jobs:
           }
           $env:PREV_IMAGE = $previousImage
 
-          docker pull $env:IMAGE
-          docker compose -p $composeProject up -d --no-build --force-recreate
-
-          $healthy = $false
-          $lastHealthResponse = "<no health response>"
-          for ($attempt = 1; $attempt -le 15; $attempt++) {
-            try {
-              $health = Invoke-RestMethod -Uri "http://127.0.0.1:8000/health" -Method Get
-              $lastHealthResponse = $health | ConvertTo-Json -Compress
-              Write-Host "Health response attempt ${attempt}: $lastHealthResponse"
-              if ($health.status -eq "ok" -and $health.db -eq "ok" -and $health.version -eq $env:EXPECTED_VERSION) {
-                $healthy = $true
-                break
-              }
-            } catch {
-              $lastHealthResponse = "<health request unavailable>"
-              Write-Host "Health response attempt ${attempt}: $lastHealthResponse"
-            }
-            Start-Sleep -Seconds 2
-          }
-
-          if (-not $healthy) {
-            Write-Host "Final health response: $lastHealthResponse"
+          function Write-ContainerDiagnostics {
+            param([string]$ContainerName)
             Write-Host "Container logs (last 30 lines):"
-            $containerLogs = (& cmd.exe /c "docker logs --tail 30 nba-trade-machine-hw6-web-1 2>&1" | Out-String)
+            $containerLogs = (& cmd.exe /c "docker logs --tail 30 $ContainerName 2>&1" | Out-String)
             foreach ($secretValue in @($env:FACTCHAT_API_KEY, $env:FACTCHAT_BASE_URL, $env:FACTCHAT_MODEL)) {
               if ($secretValue) {
                 $containerLogs = $containerLogs.Replace($secretValue, "***")
               }
             }
             Write-Host $containerLogs
+          }
+
+          function Wait-ForHealth {
+            param([string]$ExpectedVersion, [bool]$RequireVersion)
+            $lastResponse = "<no health response>"
+            for ($attempt = 1; $attempt -le 15; $attempt++) {
+              try {
+                $health = Invoke-RestMethod -Uri "http://127.0.0.1:8000/health" -Method Get
+                $lastResponse = $health | ConvertTo-Json -Compress
+                Write-Host "Health response attempt ${attempt}: $lastResponse"
+                $basicHealthy = $health.status -eq "ok" -and $health.db -eq "ok"
+                $versionHealthy = (-not $RequireVersion) -or $health.version -eq $ExpectedVersion
+                if ($basicHealthy -and $versionHealthy) {
+                  return $true
+                }
+              } catch {
+                $lastResponse = "<health request unavailable>"
+                Write-Host "Health response attempt ${attempt}: $lastResponse"
+              }
+              Start-Sleep -Seconds 2
+            }
+            Write-Host "Final health response: $lastResponse"
+            return $false
+          }
+
+          try {
+            docker pull $env:IMAGE
+            if ($LASTEXITCODE -ne 0) { throw "docker pull failed with exit code $LASTEXITCODE" }
+
+            docker compose -p $composeProject up -d --no-build --force-recreate
+            if ($LASTEXITCODE -ne 0) { throw "container replacement failed with exit code $LASTEXITCODE" }
+
+            if (-not (Wait-ForHealth -ExpectedVersion $env:EXPECTED_VERSION -RequireVersion $true)) {
+              throw "new container health check failed"
+            }
+          } catch {
+            Write-Host "Deployment failed: $($_.Exception.Message)"
+            Write-ContainerDiagnostics -ContainerName "nba-trade-machine-hw6-web-1"
+
             if ($env:PREV_IMAGE) {
+              Write-Host "Rolling back to PREV_IMAGE."
               $env:IMAGE = $env:PREV_IMAGE
-              docker compose -p $composeProject up -d --no-build --force-recreate
+              try {
+                docker compose -p $composeProject up -d --no-build --force-recreate
+                if ($LASTEXITCODE -ne 0) { throw "rollback compose failed with exit code $LASTEXITCODE" }
+                if (Wait-ForHealth -ExpectedVersion "" -RequireVersion $false) {
+                  Write-Host "Rollback health check passed."
+                } else {
+                  Write-Host "Rollback health check failed."
+                }
+              } catch {
+                Write-Host "Rollback failed: $($_.Exception.Message)"
+                Write-ContainerDiagnostics -ContainerName "nba-trade-machine-hw6-web-1"
+              }
+            } else {
+              Write-Host "No PREV_IMAGE available; rollback was not possible."
             }
             exit 1
           }

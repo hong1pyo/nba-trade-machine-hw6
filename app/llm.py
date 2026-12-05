@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import json
 import logging
 import os
+from threading import Lock
 from collections.abc import Callable, Mapping
 from numbers import Real
 from typing import Any
@@ -32,12 +33,32 @@ class LLMClient:
 
     def __init__(self, post: Callable[[Mapping[str, Any]], Any] | None = None):
         self._post = post or self._default_post
-        self.metrics = {
+        self._metrics_lock = Lock()
+        self._metrics = {
             "llm_calls": 0,
             "llm_failures": 0,
             "validation_rejections": 0,
             "fallbacks": 0,
         }
+        self._pending_metrics = dict(self._metrics)
+
+    @property
+    def metrics(self) -> dict[str, int]:
+        with self._metrics_lock:
+            return dict(self._metrics)
+
+    def _increment_metric(self, name: str) -> None:
+        with self._metrics_lock:
+            self._metrics[name] += 1
+            self._pending_metrics[name] += 1
+
+    def consume_metrics(self) -> dict[str, int]:
+        """Atomically drain request deltas without resetting total metrics."""
+
+        with self._metrics_lock:
+            delta = dict(self._pending_metrics)
+            self._pending_metrics = {name: 0 for name in self._metrics}
+            return delta
 
     def evaluate(
         self,
@@ -76,25 +97,25 @@ class LLMClient:
         }
 
         for attempt in range(2):
-            self.metrics["llm_calls"] += 1
+            self._increment_metric("llm_calls")
             try:
                 raw_response = self._post(payload)
             except Exception as error:
                 self._log_post_failure(error)
-                self.metrics["llm_failures"] += 1
+                self._increment_metric("llm_failures")
                 return self._fallback(trade_result, stats_change, trade_player_ids)
 
             try:
                 response = self._parse_json_response(raw_response)
             except (TypeError, ValueError, json.JSONDecodeError):
-                self.metrics["llm_failures"] += 1
+                self._increment_metric("llm_failures")
                 if attempt == 0:
                     continue
                 return self._fallback(trade_result, stats_change, trade_player_ids)
 
             validated = self._validate_response(response, trade_player_ids)
             if validated is None:
-                self.metrics["validation_rejections"] += 1
+                self._increment_metric("validation_rejections")
                 return self._fallback(trade_result, stats_change, trade_player_ids)
             return validated
 
@@ -231,7 +252,7 @@ class LLMClient:
         stats_change: Mapping[str, Mapping[str, Real]],
         trade_player_ids: list[str],
     ) -> LLMResult:
-        self.metrics["fallbacks"] += 1
+        self._increment_metric("fallbacks")
         salary_violation = "salary_out_of_range" in trade_result.error_codes
         summary = (
             "실행 불가: 샐러리캡 규정 위반"
