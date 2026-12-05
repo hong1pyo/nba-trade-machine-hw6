@@ -1,0 +1,207 @@
+"""LLM integration with strict response validation and deterministic fallback."""
+
+from dataclasses import dataclass
+import json
+import os
+from collections.abc import Callable, Mapping
+from numbers import Real
+from typing import Any
+from urllib import request
+
+
+@dataclass(frozen=True)
+class LLMResult:
+    summary: str
+    team_a_evaluation: str
+    team_b_evaluation: str
+    risks: list[str]
+    confidence: float
+    trade_player_ids: list[str]
+    used_fallback: bool
+
+
+class LLMClient:
+    """Call an OpenAI-compatible endpoint or return a rule-based evaluation."""
+
+    def __init__(self, post: Callable[[Mapping[str, Any]], Any] | None = None):
+        self._post = post or self._default_post
+        self.metrics = {
+            "llm_calls": 0,
+            "llm_failures": 0,
+            "validation_rejections": 0,
+            "fallbacks": 0,
+        }
+
+    def evaluate(
+        self,
+        *,
+        trade_result: Any,
+        stats_change: Mapping[str, Mapping[str, Real]],
+        trade_player_ids: list[str],
+    ) -> LLMResult:
+        api_key = os.getenv("FACTCHAT_API_KEY")
+        if not api_key:
+            return self._fallback(trade_result, stats_change, trade_player_ids)
+
+        payload = {
+            "model": os.getenv("FACTCHAT_MODEL", "gpt-4o-mini"),
+            "messages": [
+                {
+                    "role": "user",
+                    "content": self._prompt(trade_result, stats_change, trade_player_ids),
+                }
+            ],
+            "response_format": {"type": "json_object"},
+        }
+
+        for attempt in range(2):
+            self.metrics["llm_calls"] += 1
+            try:
+                raw_response = self._post(payload)
+            except Exception:
+                self.metrics["llm_failures"] += 1
+                return self._fallback(trade_result, stats_change, trade_player_ids)
+
+            try:
+                response = (
+                    raw_response
+                    if isinstance(raw_response, Mapping)
+                    else json.loads(raw_response)
+                )
+            except (TypeError, ValueError, json.JSONDecodeError):
+                self.metrics["llm_failures"] += 1
+                if attempt == 0:
+                    continue
+                return self._fallback(trade_result, stats_change, trade_player_ids)
+
+            validated = self._validate_response(response, trade_player_ids)
+            if validated is None:
+                self.metrics["validation_rejections"] += 1
+                return self._fallback(trade_result, stats_change, trade_player_ids)
+            return validated
+
+        return self._fallback(trade_result, stats_change, trade_player_ids)
+
+    @staticmethod
+    def _prompt(
+        trade_result: Any,
+        stats_change: Mapping[str, Mapping[str, Real]],
+        trade_player_ids: list[str],
+    ) -> str:
+        return json.dumps(
+            {
+                "trade_player_ids": trade_player_ids,
+                "trade_valid": trade_result.is_valid,
+                "error_codes": trade_result.error_codes,
+                "salary_overage": trade_result.salary_overage,
+                "stats_change": stats_change,
+            },
+            ensure_ascii=False,
+        )
+
+    @staticmethod
+    def _default_post(payload: Mapping[str, Any]) -> str:
+        api_key = os.getenv("FACTCHAT_API_KEY")
+        if not api_key:
+            raise RuntimeError("LLM API key is not configured")
+
+        base_url = os.getenv(
+            "FACTCHAT_BASE_URL", "https://api.openai.com/v1/chat/completions"
+        )
+        body = json.dumps(payload).encode("utf-8")
+        http_request = request.Request(
+            base_url,
+            data=body,
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
+        with request.urlopen(http_request, timeout=30) as response:
+            envelope = json.loads(response.read().decode("utf-8"))
+        return envelope["choices"][0]["message"]["content"]
+
+    @staticmethod
+    def _validate_response(
+        response: Any, expected_player_ids: list[str]
+    ) -> LLMResult | None:
+        if not isinstance(response, Mapping):
+            return None
+
+        required = (
+            "summary",
+            "team_a_evaluation",
+            "team_b_evaluation",
+            "risks",
+            "confidence",
+            "trade_player_ids",
+        )
+        if any(field not in response for field in required):
+            return None
+        if not all(isinstance(response[field], str) for field in required[:3]):
+            return None
+        if not isinstance(response["risks"], list) or not all(
+            isinstance(risk, str) for risk in response["risks"]
+        ):
+            return None
+
+        confidence = response["confidence"]
+        if (
+            isinstance(confidence, bool)
+            or not isinstance(confidence, Real)
+            or not 0.0 <= confidence <= 1.0
+        ):
+            return None
+
+        response_player_ids = response["trade_player_ids"]
+        if not isinstance(response_player_ids, list) or not all(
+            isinstance(player_id, str) for player_id in response_player_ids
+        ):
+            return None
+        if len(response_player_ids) != len(expected_player_ids) or set(
+            response_player_ids
+        ) != set(expected_player_ids):
+            return None
+
+        return LLMResult(
+            summary=response["summary"],
+            team_a_evaluation=response["team_a_evaluation"],
+            team_b_evaluation=response["team_b_evaluation"],
+            risks=list(response["risks"]),
+            confidence=float(confidence),
+            trade_player_ids=list(response_player_ids),
+            used_fallback=False,
+        )
+
+    def _fallback(
+        self,
+        trade_result: Any,
+        stats_change: Mapping[str, Mapping[str, Real]],
+        trade_player_ids: list[str],
+    ) -> LLMResult:
+        self.metrics["fallbacks"] += 1
+        salary_violation = "salary_out_of_range" in trade_result.error_codes
+        summary = (
+            "실행 불가: 샐러리캡 규정 위반"
+            if salary_violation
+            else "규칙 기반 트레이드 평가"
+        )
+        return LLMResult(
+            summary=summary,
+            team_a_evaluation=self._team_evaluation(stats_change.get("team_a", {})),
+            team_b_evaluation=self._team_evaluation(stats_change.get("team_b", {})),
+            risks=list(trade_result.error_codes),
+            confidence=1.0,
+            trade_player_ids=list(trade_player_ids),
+            used_fallback=True,
+        )
+
+    @staticmethod
+    def _team_evaluation(change: Mapping[str, Real]) -> str:
+        values = list(change.values())
+        if any(value > 0 for value in values):
+            return "전력 상승"
+        if any(value < 0 for value in values):
+            return "전력 하락"
+        return "전력 변화 제한적"
