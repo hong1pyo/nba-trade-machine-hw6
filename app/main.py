@@ -97,6 +97,7 @@ def create_app(db_path: str | None = None, post=None) -> FastAPI:
         except Exception:
             db_status = "error"
         return {
+            "status": "ok" if db_status == "ok" else "error",
             "db": db_status,
             "llm_configured": bool(os.getenv("FACTCHAT_API_KEY")),
             "version": os.getenv("APP_VERSION", "dev"),
