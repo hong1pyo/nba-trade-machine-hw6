@@ -199,4 +199,20 @@ def test_empty_endpoint_environment_values_use_chatkhu_defaults(monkeypatch):
 
     assert result.used_fallback is False
     assert captured["url"] == "https://factchat-cloud.mindlogic.ai/v1/gateway/chat/completions"
-    assert captured["payload"]["model"] == "gpt-4o-mini"
+    assert captured["payload"]["model"] == "gpt-5.6-luna"
+    assert captured["timeout"] == 30
+
+
+def test_json_codeblock_response_is_parsed_without_fallback(monkeypatch):
+    monkeypatch.setenv("FACTCHAT_API_KEY", "placeholder-key-that-must-not-leak")
+    fenced_response = f"```json\n{json.dumps(VALID_RESPONSE)}\n```"
+    client = LLMClient(post=FakePost(fenced_response))
+
+    result = client.evaluate(
+        trade_result=valid_trade_result(),
+        stats_change=STATS_CHANGE,
+        trade_player_ids=PLAYER_IDS,
+    )
+
+    assert result.used_fallback is False
+    assert result.summary == VALID_RESPONSE["summary"]
