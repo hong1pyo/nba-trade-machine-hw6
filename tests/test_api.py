@@ -130,6 +130,7 @@ def test_health_reports_db_llm_configuration_and_version_without_key(
 
     assert response.status_code == 200
     body = response.json()
+    assert body["status"] == "ok"
     assert body["db"] == "ok"
     assert body["llm_configured"] is False
     assert body["version"] == "commit-test-123"

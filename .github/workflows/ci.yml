@@ -23,7 +23,9 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt -r requirements-dev.txt
 
-      - name: Run tests
+      - name: Run tests without an API key
+        env:
+          FACTCHAT_API_KEY: ""
         run: python -m pytest -q
 
   build:
@@ -33,27 +35,76 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v4
 
-      - name: Build image
-        run: docker build --build-arg APP_VERSION=${{ github.sha }} -t nba-trade-machine:${{ github.sha }} .
+      - name: Log in to Docker Hub
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Start container
-        run: docker run -d --name nba-trade-ci -p 8000:8000 -e APP_VERSION=${{ github.sha }} -e DB_PATH=/data/trades.db nba-trade-machine:${{ github.sha }}
+      - name: Build image for pull request
+        if: github.event_name == 'pull_request'
+        run: docker build --build-arg APP_VERSION=${{ github.sha }} -t nba-trade-machine-hw6:${{ github.sha }} .
 
-      - name: Verify health endpoint
-        shell: bash
+      - name: Build and push image on main
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
         run: |
-          set -euo pipefail
-          health=""
-          for attempt in $(seq 1 30); do
-            if health="$(curl --fail --silent http://127.0.0.1:8000/health)"; then
-              break
-            fi
-            sleep 1
-          done
-          test -n "$health"
-          echo "$health"
-          echo "$health" | EXPECTED_VERSION="${{ github.sha }}" python -c 'import json, os, sys; payload = json.load(sys.stdin); assert payload["version"] == os.environ["EXPECTED_VERSION"]'
+          docker build \
+            --build-arg APP_VERSION=${{ github.sha }} \
+            -t "$DOCKERHUB_USERNAME/nba-trade-machine-hw6:${{ github.sha }}" \
+            -t "$DOCKERHUB_USERNAME/nba-trade-machine-hw6:latest" .
+          docker push "$DOCKERHUB_USERNAME/nba-trade-machine-hw6:${{ github.sha }}"
+          docker push "$DOCKERHUB_USERNAME/nba-trade-machine-hw6:latest"
 
-      - name: Stop container
-        if: always()
-        run: docker rm -f nba-trade-ci
+  deploy:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: self-hosted
+    shell: powershell
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Deploy and verify image
+        env:
+          IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/nba-trade-machine-hw6:${{ github.sha }}
+          FACTCHAT_API_KEY: ${{ secrets.FACTCHAT_API_KEY }}
+          FACTCHAT_BASE_URL: ${{ secrets.FACTCHAT_BASE_URL }}
+          FACTCHAT_MODEL: ${{ secrets.FACTCHAT_MODEL }}
+          EXPECTED_VERSION: ${{ github.sha }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $composeProject = "nba-trade-machine-hw6"
+          $previousContainer = docker ps -aq --filter "name=^${composeProject}-web-1$"
+          $previousImage = ""
+          if ($previousContainer) {
+            $previousImage = docker inspect --format='{{.Config.Image}}' $previousContainer
+          }
+          $env:PREV_IMAGE = $previousImage
+
+          docker pull $env:IMAGE
+          docker compose -p $composeProject up -d --no-build --force-recreate
+
+          $healthy = $false
+          for ($attempt = 1; $attempt -le 15; $attempt++) {
+            try {
+              $health = Invoke-RestMethod -Uri "http://127.0.0.1:8000/health" -Method Get
+              if ($health.db -eq "ok" -and $health.version -eq $env:EXPECTED_VERSION) {
+                $healthy = $true
+                break
+              }
+            } catch {
+              # The new container may still be starting.
+            }
+            Start-Sleep -Seconds 2
+          }
+
+          if (-not $healthy) {
+            if ($env:PREV_IMAGE) {
+              $env:IMAGE = $env:PREV_IMAGE
+              docker compose -p $composeProject up -d --no-build --force-recreate
+            }
+            exit 1
+          }

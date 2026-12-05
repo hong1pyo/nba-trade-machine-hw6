@@ -1,7 +1,7 @@
 services:
   web:
-    build:
-      context: .
+    image: ${IMAGE:-nba-trade-machine-hw6:local}
+    build: .
     ports:
       - "8000:8000"
     volumes:
