@@ -2,11 +2,17 @@
 
 from dataclasses import dataclass
 import json
+import logging
 import os
 from collections.abc import Callable, Mapping
 from numbers import Real
 from typing import Any
 from urllib import request
+
+
+DEFAULT_BASE_URL = "https://api.openai.com/v1/chat/completions"
+DEFAULT_MODEL = "gpt-4o-mini"
+LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -44,7 +50,7 @@ class LLMClient:
             return self._fallback(trade_result, stats_change, trade_player_ids)
 
         payload = {
-            "model": os.getenv("FACTCHAT_MODEL", "gpt-4o-mini"),
+            "model": (os.getenv("FACTCHAT_MODEL") or "").strip() or DEFAULT_MODEL,
             "messages": [
                 {
                     "role": "user",
@@ -58,7 +64,8 @@ class LLMClient:
             self.metrics["llm_calls"] += 1
             try:
                 raw_response = self._post(payload)
-            except Exception:
+            except Exception as error:
+                self._log_post_failure(error)
                 self.metrics["llm_failures"] += 1
                 return self._fallback(trade_result, stats_change, trade_player_ids)
 
@@ -105,9 +112,7 @@ class LLMClient:
         if not api_key:
             raise RuntimeError("LLM API key is not configured")
 
-        base_url = os.getenv(
-            "FACTCHAT_BASE_URL", "https://api.openai.com/v1/chat/completions"
-        )
+        base_url = (os.getenv("FACTCHAT_BASE_URL") or "").strip() or DEFAULT_BASE_URL
         body = json.dumps(payload).encode("utf-8")
         http_request = request.Request(
             base_url,
@@ -121,6 +126,17 @@ class LLMClient:
         with request.urlopen(http_request, timeout=30) as response:
             envelope = json.loads(response.read().decode("utf-8"))
         return envelope["choices"][0]["message"]["content"]
+
+    @staticmethod
+    def _log_post_failure(error: Exception) -> None:
+        message = str(error)
+        api_key = os.getenv("FACTCHAT_API_KEY")
+        if api_key:
+            message = message.replace(api_key, "***")
+        status_code = getattr(error, "code", None) or "unknown"
+        LOGGER.error(
+            "LLM request failed: status_code=%s error=%s", status_code, message
+        )
 
     @staticmethod
     def _validate_response(

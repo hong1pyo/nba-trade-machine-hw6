@@ -8,8 +8,8 @@ services:
       - nba-trade-data:/data
     environment:
       FACTCHAT_API_KEY: ${FACTCHAT_API_KEY:-}
-      FACTCHAT_BASE_URL: ${FACTCHAT_BASE_URL:-}
-      FACTCHAT_MODEL: ${FACTCHAT_MODEL:-}
+      FACTCHAT_BASE_URL: ${FACTCHAT_BASE_URL:-https://api.openai.com/v1/chat/completions}
+      FACTCHAT_MODEL: ${FACTCHAT_MODEL:-gpt-4o-mini}
 
 volumes:
   nba-trade-data:
