@@ -10,7 +10,7 @@ from typing import Any
 from urllib import request
 
 
-DEFAULT_BASE_URL = "https://api.openai.com/v1/chat/completions"
+DEFAULT_BASE_URL = "https://factchat-cloud.mindlogic.ai/v1/gateway"
 DEFAULT_MODEL = "gpt-4o-mini"
 LOGGER = logging.getLogger(__name__)
 
@@ -113,9 +113,12 @@ class LLMClient:
             raise RuntimeError("LLM API key is not configured")
 
         base_url = (os.getenv("FACTCHAT_BASE_URL") or "").strip() or DEFAULT_BASE_URL
+        endpoint = base_url.rstrip("/")
+        if not endpoint.endswith("/chat/completions"):
+            endpoint = f"{endpoint}/chat/completions"
         body = json.dumps(payload).encode("utf-8")
         http_request = request.Request(
-            base_url,
+            endpoint,
             data=body,
             headers={
                 "Authorization": f"Bearer {api_key}",

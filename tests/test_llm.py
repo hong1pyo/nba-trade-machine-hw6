@@ -198,5 +198,5 @@ def test_empty_endpoint_environment_values_use_chatkhu_defaults(monkeypatch):
     )
 
     assert result.used_fallback is False
-    assert captured["url"] == "https://api.openai.com/v1/chat/completions"
+    assert captured["url"] == "https://factchat-cloud.mindlogic.ai/v1/gateway/chat/completions"
     assert captured["payload"]["model"] == "gpt-4o-mini"
