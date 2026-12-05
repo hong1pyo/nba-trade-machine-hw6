@@ -83,6 +83,35 @@ def test_trade_returns_salary_overage_when_tolerance_is_exceeded():
     assert result.salary_overage == {"team_a": 12_000_000, "team_b": 0}
 
 
+def test_same_team_duplicate_player_ids_are_rejected():
+    result = validate_trade(
+        TEAM_A,
+        TEAM_B,
+        team_a_player_ids=["a1", "a1"],
+        team_b_player_ids=["b1"],
+        salary_cap=100_000_000,
+        salary_tolerance=5_000_000,
+    )
+
+    assert result.is_valid is False
+    assert "duplicate_player" in result.error_codes
+
+
+def test_team_salary_cap_is_checked_after_the_trade():
+    result = validate_trade(
+        TEAM_A,
+        TEAM_B,
+        team_a_player_ids=["a1"],
+        team_b_player_ids=["b1"],
+        salary_cap=25_000_000,
+        salary_tolerance=5_000_000,
+    )
+
+    assert result.is_valid is False
+    assert result.salary_overage == {"team_a": 3_000_000, "team_b": 3_000_000}
+    assert "salary_cap_exceeded" in result.error_codes
+
+
 def test_trade_updates_both_rosters_by_removing_and_adding_players():
     updated = apply_trade(
         TEAM_A,

@@ -1,5 +1,6 @@
 import json
 
+import pytest
 from fastapi.testclient import TestClient
 
 import app.main as main_module
@@ -48,7 +49,7 @@ def get_teams(client):
     return teams
 
 
-def trade_payload(teams, salary_tolerance=100_000_000):
+def trade_payload(teams, salary_tolerance=5_000_000):
     team_a, team_b = teams[:2]
     return {
         "team_a_id": team_a["id"],
@@ -118,6 +119,40 @@ def test_invalid_trade_returns_400_and_is_not_saved(tmp_path, monkeypatch):
     assert response.status_code == 400
     assert response.json()["detail"]
     assert client.get("/api/trades").json()["trades"] == []
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        lambda payload: payload.update({"salary_cap": -1}),
+        lambda payload: payload.update({"salary_cap": "not-a-number"}),
+        lambda payload: payload.update({"salary_tolerance": 100_000_000}),
+        lambda payload: payload.update({"team_a_player_ids": "a-player"}),
+        lambda payload: payload.update({"team_a_player_ids": ["a1", "a1"]}),
+    ],
+)
+def test_malformed_or_policy_bypassing_trade_payload_returns_400(
+    tmp_path, monkeypatch, mutation
+):
+    client, _, _ = build_client(tmp_path, monkeypatch)
+    teams = get_teams(client)
+    payload = trade_payload(teams)
+    mutation(payload)
+
+    response = client.post("/api/trades", json=payload)
+
+    assert response.status_code in (400, 422)
+
+
+def test_health_marks_whitespace_api_key_as_not_configured(tmp_path, monkeypatch):
+    monkeypatch.setenv("FACTCHAT_API_KEY", "   ")
+    app = create_app(db_path=str(tmp_path / "health.db"), post=FakePost())
+    client = TestClient(app)
+
+    response = client.get("/health")
+
+    assert response.status_code == 200
+    assert response.json()["llm_configured"] is False
 
 
 def test_health_reports_db_llm_configuration_and_version_without_key(
