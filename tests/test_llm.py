@@ -216,3 +216,28 @@ def test_json_codeblock_response_is_parsed_without_fallback(monkeypatch):
 
     assert result.used_fallback is False
     assert result.summary == VALID_RESPONSE["summary"]
+
+
+def test_request_messages_include_json_schema_instruction(monkeypatch):
+    monkeypatch.setenv("FACTCHAT_API_KEY", "placeholder-key-that-must-not-leak")
+    fake_post = FakePost(json.dumps(VALID_RESPONSE))
+    client = LLMClient(post=fake_post)
+
+    evaluate(client)
+
+    messages = fake_post.calls[0][0][0]["messages"]
+    assert any("json" in message["content"].lower() for message in messages)
+    assert messages[0]["role"] == "system"
+
+
+def test_chat_completions_envelope_content_is_parsed_and_validated(monkeypatch):
+    monkeypatch.setenv("FACTCHAT_API_KEY", "placeholder-key-that-must-not-leak")
+    completion_response = {
+        "choices": [{"message": {"content": json.dumps(VALID_RESPONSE)}}]
+    }
+    client = LLMClient(post=FakePost(completion_response))
+
+    result = evaluate(client)
+
+    assert result.used_fallback is False
+    assert result.summary == VALID_RESPONSE["summary"]
