@@ -110,7 +110,7 @@ jobs:
           if (-not $healthy) {
             Write-Host "Final health response: $lastHealthResponse"
             Write-Host "Container logs (last 30 lines):"
-            $containerLogs = docker logs --tail 30 nba-trade-machine-hw6-web-1 2>&1 | Out-String
+            $containerLogs = (& cmd.exe /c "docker logs --tail 30 nba-trade-machine-hw6-web-1 2>&1" | Out-String)
             foreach ($secretValue in @($env:FACTCHAT_API_KEY, $env:FACTCHAT_BASE_URL, $env:FACTCHAT_MODEL)) {
               if ($secretValue) {
                 $containerLogs = $containerLogs.Replace($secretValue, "***")
