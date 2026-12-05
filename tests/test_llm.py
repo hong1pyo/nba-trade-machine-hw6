@@ -167,6 +167,28 @@ def test_client_exposes_call_failure_validation_and_fallback_counts(monkeypatch)
     }
 
 
+def test_metric_delta_can_be_consumed_without_resetting_total_metrics(monkeypatch):
+    monkeypatch.setenv("FACTCHAT_API_KEY", "placeholder-key-that-must-not-leak")
+    client = LLMClient(post=FakePost(json.dumps(VALID_RESPONSE)))
+
+    evaluate(client)
+    delta = client.consume_metrics()
+
+    assert delta == {
+        "llm_calls": 1,
+        "llm_failures": 0,
+        "validation_rejections": 0,
+        "fallbacks": 0,
+    }
+    assert client.metrics["llm_calls"] == 1
+    assert client.consume_metrics() == {
+        "llm_calls": 0,
+        "llm_failures": 0,
+        "validation_rejections": 0,
+        "fallbacks": 0,
+    }
+
+
 def test_empty_endpoint_environment_values_use_chatkhu_defaults(monkeypatch):
     class FakeHTTPResponse:
         def __enter__(self):

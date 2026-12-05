@@ -25,15 +25,12 @@ def validate_trade(
     salary_cap: int,
     salary_tolerance: int,
 ) -> TradeValidationResult:
-    """Validate membership, trade shape, and salary matching.
+    """Validate membership, trade shape, salary matching, and team caps."""
 
-    ``salary_cap`` is accepted as part of the trade-policy interface. The
-    initial rule set uses ``salary_tolerance`` to determine whether the two
-    outgoing salary totals match closely enough.
-    """
-
-    del salary_cap
-
+    duplicate_within_team = (
+        len(team_a_player_ids) != len(set(team_a_player_ids))
+        or len(team_b_player_ids) != len(set(team_b_player_ids))
+    )
     team_a_ids = set(team_a_player_ids)
     team_b_ids = set(team_b_player_ids)
     roster_a = {player["id"]: player for player in team_a_roster}
@@ -44,7 +41,7 @@ def validate_trade(
     )
     error_codes: list[str] = []
 
-    if team_a_ids & team_b_ids:
+    if duplicate_within_team or team_a_ids & team_b_ids:
         error_codes.append("duplicate_player")
     if not team_a_ids or not team_b_ids:
         error_codes.append("both_teams_require_players")
@@ -60,6 +57,17 @@ def validate_trade(
             overage = abs(difference) - salary_tolerance
             salary_overage["team_a" if difference > 0 else "team_b"] = overage
             error_codes.append("salary_out_of_range")
+
+        team_a_before = sum(int(player["salary"]) for player in team_a_roster)
+        team_b_before = sum(int(player["salary"]) for player in team_b_roster)
+        team_a_after = team_a_before - salary_a + salary_b
+        team_b_after = team_b_before - salary_b + salary_a
+        cap_overage_a = max(0, team_a_after - salary_cap)
+        cap_overage_b = max(0, team_b_after - salary_cap)
+        if cap_overage_a or cap_overage_b:
+            salary_overage["team_a"] = max(salary_overage["team_a"], cap_overage_a)
+            salary_overage["team_b"] = max(salary_overage["team_b"], cap_overage_b)
+            error_codes.append("salary_cap_exceeded")
 
     return TradeValidationResult(
         is_valid=not error_codes,
