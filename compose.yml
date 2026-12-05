@@ -9,7 +9,7 @@ services:
     environment:
       FACTCHAT_API_KEY: ${FACTCHAT_API_KEY:-}
       FACTCHAT_BASE_URL: ${FACTCHAT_BASE_URL:-https://factchat-cloud.mindlogic.ai/v1/gateway}
-      FACTCHAT_MODEL: ${FACTCHAT_MODEL:-gpt-4o-mini}
+      FACTCHAT_MODEL: ${FACTCHAT_MODEL:-gpt-5.6-luna}
 
 volumes:
   nba-trade-data:
