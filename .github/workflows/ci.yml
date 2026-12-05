@@ -90,20 +90,33 @@ jobs:
           docker compose -p $composeProject up -d --no-build --force-recreate
 
           $healthy = $false
+          $lastHealthResponse = "<no health response>"
           for ($attempt = 1; $attempt -le 15; $attempt++) {
             try {
               $health = Invoke-RestMethod -Uri "http://127.0.0.1:8000/health" -Method Get
-              if ($health.db -eq "ok" -and $health.version -eq $env:EXPECTED_VERSION) {
+              $lastHealthResponse = $health | ConvertTo-Json -Compress
+              Write-Host "Health response attempt ${attempt}: $lastHealthResponse"
+              if ($health.status -eq "ok" -and $health.db -eq "ok" -and $health.version -eq $env:EXPECTED_VERSION) {
                 $healthy = $true
                 break
               }
             } catch {
-              # The new container may still be starting.
+              $lastHealthResponse = "<health request unavailable>"
+              Write-Host "Health response attempt ${attempt}: $lastHealthResponse"
             }
             Start-Sleep -Seconds 2
           }
 
           if (-not $healthy) {
+            Write-Host "Final health response: $lastHealthResponse"
+            Write-Host "Container logs (last 30 lines):"
+            $containerLogs = docker logs --tail 30 nba-trade-machine-hw6-web-1 2>&1 | Out-String
+            foreach ($secretValue in @($env:FACTCHAT_API_KEY, $env:FACTCHAT_BASE_URL, $env:FACTCHAT_MODEL)) {
+              if ($secretValue) {
+                $containerLogs = $containerLogs.Replace($secretValue, "***")
+              }
+            }
+            Write-Host $containerLogs
             if ($env:PREV_IMAGE) {
               $env:IMAGE = $env:PREV_IMAGE
               docker compose -p $composeProject up -d --no-build --force-recreate
