@@ -8,7 +8,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
 
 ARG APP_VERSION=dev
-ENV APP_VERSION=$APP_VERSION
+ENV APP_VERSION=${APP_VERSION}
 ENV DB_PATH=/data/trades.db
 
 EXPOSE 8000
