@@ -54,6 +54,20 @@ class LLMClient:
             "model": (os.getenv("FACTCHAT_MODEL") or "").strip() or DEFAULT_MODEL,
             "messages": [
                 {
+                    "role": "system",
+                    "content": (
+                        "당신은 NBA 단장(GM) 관점에서 트레이드를 평가합니다. "
+                        "반드시 유효한 JSON 객체만 반환하고 Markdown이나 코드블록은 사용하지 마세요. "
+                        "JSON은 정확히 다음 키를 포함해야 합니다: "
+                        "summary(string), team_a_evaluation(string), "
+                        "team_b_evaluation(string), risks(array of strings), "
+                        "confidence(number from 0.0 to 1.0), "
+                        "trade_player_ids(array of strings). "
+                        "confidence는 0.0 이상 1.0 이하이며, trade_player_ids는 실제 트레이드 선수 명단과 "
+                        "정확히 일치해야 합니다. 평가는 한국어로 작성하세요."
+                    ),
+                },
+                {
                     "role": "user",
                     "content": self._prompt(trade_result, stats_change, trade_player_ids),
                 }
@@ -130,7 +144,15 @@ class LLMClient:
     @staticmethod
     def _parse_json_response(raw_response: Any) -> Any:
         if isinstance(raw_response, Mapping):
-            return raw_response
+            choices = raw_response.get("choices")
+            if isinstance(choices, list) and choices:
+                message = choices[0].get("message")
+                if isinstance(message, Mapping) and "content" in message:
+                    raw_response = message["content"]
+                else:
+                    return raw_response
+            else:
+                return raw_response
         if isinstance(raw_response, bytes):
             raw_response = raw_response.decode("utf-8")
         text = str(raw_response).strip()

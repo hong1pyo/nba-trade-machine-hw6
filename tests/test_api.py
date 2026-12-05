@@ -12,7 +12,10 @@ class FakePost:
 
     def __call__(self, payload):
         self.calls.append(payload)
-        prompt = json.loads(payload["messages"][0]["content"])
+        user_message = next(
+            message for message in payload["messages"] if message["role"] == "user"
+        )
+        prompt = json.loads(user_message["content"])
         player_ids = prompt["trade_player_ids"]
         return json.dumps(
             {
