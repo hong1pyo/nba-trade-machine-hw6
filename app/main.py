@@ -160,3 +160,7 @@ HTML_PAGE = """<!doctype html>
     $('teamA').addEventListener('change', () => updatePlayers('teamA','playerA')); $('teamB').addEventListener('change', () => updatePlayers('teamB','playerB')); load();
   </script>
 </main></body></html>"""
+
+
+# Uvicorn entry point: ``uvicorn app.main:app``.
+app = create_app()
