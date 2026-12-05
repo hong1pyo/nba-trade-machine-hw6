@@ -62,7 +62,9 @@ jobs:
     needs: build
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: self-hosted
-    shell: powershell
+    defaults:
+      run:
+        shell: powershell
     steps:
       - name: Check out source
         uses: actions/checkout@v4
